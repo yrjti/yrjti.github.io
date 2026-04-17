@@ -1,0 +1,25 @@
+
+
+
+
+
+
+Had an issue where only the first target was "correct", every other target was bright yellow. Managed to fix it
+
+Had an issue where the score would randomly reset and targets would change when throwing a cube down the middle in front of the player. Turns out, the play again-screen was still active even when hidden and I kept hitting the play again-button on accident. AI fixed it, play again-screen is now out of player's reach until needed.
+
+Particle system that activates during target despawn was too meh, tweaked it to a nicer explosion. Explosion seemed too little, changed it a bit and suddenly the explosion was so big it took out the target and about 4 other targets that spawned at the same time. Decided to go back to previous one.
+
+Added a forest of cubes, just to pad out the scene.
+
+
+
+
+
+
+TO-DO TO-DO
+
+
+1. Second level, shooting gallery? Targets bop up and down
+2. Instruction frame at the very beginning, or an optional info-button since the scene soft-resets and being told the instructions over and over seems annoying.
+3. 

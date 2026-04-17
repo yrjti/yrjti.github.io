@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>A-Frame Dartboard Game</title>
+    <!-- Core A-Frame -->
+    <script src="https://aframe.io/releases/1.4.2/aframe.min.js"></script>
+    <!-- Physics System for A-Frame -->
+    <script src="https://cdn.jsdelivr.net/gh/c-frame/aframe-physics-system@v4.2.2/dist/aframe-physics-system.min.js"></script>
+    
+    <style>
+        body { margin: 0; overflow: hidden; font-family: sans-serif; }
+        #instructions {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0,0,0,0.7);
+            color: white;
+            padding: 12px 24px;
+            border-radius: 30px;
+            pointer-events: none;
+            z-index: 10;
+            text-align: center;
+            border: 2px solid #fff;
+        }
+        #win-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.85);
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+            color: white;
+        }
+        #win-screen h1 { font-size: 3rem; margin-bottom: 20px; color: #FFD700; }
+        #reload-btn {
+            padding: 15px 40px;
+            font-size: 1.5rem;
+            background: #e94560;
+            color: white;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+    </style>
+
+    <script>
+        // Global Game State
+        let score = 0;
+        let targetSpawnTime = Date.now();
+        let isProcessingHit = false; 
+        const WIN_SCORE = 40;
+
+        // Spark Burst Component
+        AFRAME.registerComponent('spark-burst', {
+            init: function () {
+                const particleCount = 20;
+                const pos = this.el.getAttribute('position');
+                
+                for (let i = 0; i < particleCount; i++) {
+                    const p = document.createElement('a-entity');
+                    p.setAttribute('geometry', {primitive: 'sphere', radius: 0.05});
+                    p.setAttribute('material', {color: '#FFD700', shader: 'flat', transparent: true, opacity: 1});
+                    p.setAttribute('position', pos);
+
+                    const angle = Math.random() * Math.PI * 2;
+                    const speed = 1.5 + Math.random() * 2;
+                    const destination = {
+                        x: pos.x + Math.cos(angle) * speed,
+                        y: pos.y + Math.sin(angle) * speed,
+                        z: pos.z + (Math.random() - 0.5) * speed
+                    };
+
+                    p.setAttribute('animation__pos', {
+                        property: 'position',
+                        to: `${destination.x} ${destination.y} ${destination.z}`,
+                        dur: 600,
+                        easing: 'easeOutQuad'
+                    });
+
+                    p.setAttribute('animation__scale', {
+                        property: 'scale',
+                        to: '0 0 0',
+                        dur: 600,
+                        easing: 'easeInQuad'
+                    });
+
+                    p.setAttribute('animation__fade', {
+                        property: 'material.opacity',
+                        to: 0,
+                        dur: 600,
+                        easing: 'linear'
+                    });
+
+                    this.el.sceneEl.appendChild(p);
+
+                    setTimeout(() => {
+                        if (p.parentNode) p.parentNode.removeChild(p);
+                    }, 650);
+                }
+            }
+        });
+
+        AFRAME.registerComponent('projectile-launcher', {
+            init: function () {
+                this.projectile = document.querySelector('#projectile');
+                this.el.addEventListener('triggerdown', () => this.launch());
+                window.addEventListener('mousedown', (e) => {
+                    if (e.target.tagName === 'BUTTON') return;
+                    if (!this.el.components['laser-controls']) this.launch();
+                });
+            },
+            
+            launch: function () {
+                if (score >= WIN_SCORE || isProcessingHit) return;
+
+                const source = this.el; 
+                const worldPos = new THREE.Vector3();
+                const worldQuat = new THREE.Quaternion();
+                source.object3D.getWorldPosition(worldPos);
+                source.object3D.getWorldQuaternion(worldQuat);
+                
+                const direction = new THREE.Vector3(0, 0, -1);
+                direction.applyQuaternion(worldQuat);
+                
+                const speed = 25;
+                if (this.projectile.body) {
+                    this.projectile.body.velocity.set(0, 0, 0);
+                    this.projectile.body.angularVelocity.set(0, 0, 0);
+                    this.projectile.body.position.set(worldPos.x, worldPos.y, worldPos.z);
+                    this.projectile.body.wakeUp();
+                    
+                    this.projectile.body.velocity.set(direction.x * speed, direction.y * speed, direction.z * speed);
+                    this.projectile.body.angularVelocity.set(Math.random() * 2, Math.random() * 2, Math.random() * 2);
+                }
+            }
+        });
+
+        AFRAME.registerComponent('target-handler', {
+            init: function () {
+                this.el.addEventListener('collide', (e) => {
+                    const collidedEl = e.detail.body.el;
+                    if (!isProcessingHit && collidedEl && collidedEl.id === 'projectile' && score < WIN_SCORE) {
+                        this.onHit(collidedEl);
+                    }
+                });
+            },
+
+            onHit: function (projectileEl) {
+                isProcessingHit = true; 
+                this.el.setAttribute('spark-burst', '');
+                this.el.removeAttribute('spark-burst');
+
+                if (projectileEl.body) {
+                    projectileEl.body.sleep();
+                    projectileEl.body.position.set(0, -50, 0); 
+                    projectileEl.body.velocity.set(0, 0, 0);
+                }
+
+                const secondsElapsed = (Date.now() - targetSpawnTime) / 1000;
+                let pointsEarned = 1;
+                if (secondsElapsed <= 2) pointsEarned = 4;
+                else if (secondsElapsed <= 4) pointsEarned = 2;
+                
+                score += pointsEarned;
+                this.updateScoreUI();
+                
+                const rings = this.el.querySelectorAll('.target-ring');
+                rings.forEach(ring => {
+                    const baseColor = ring.getAttribute('data-base-color');
+                    ring.setAttribute('material', 'color', 'yellow');
+                    setTimeout(() => { ring.setAttribute('material', 'color', baseColor); }, 150);
+                });
+
+                if (score >= WIN_SCORE) {
+                    this.showWinScreen();
+                } else {
+                    setTimeout(() => {
+                        this.relocateTarget();
+                        isProcessingHit = false; 
+                    }, 200);
+                }
+            },
+
+            updateScoreUI: function() {
+                const scoreStr = `Score: ${score} / ${WIN_SCORE}`;
+                document.querySelectorAll('.scoreText').forEach(el => el.setAttribute('value', scoreStr));
+            },
+
+            relocateTarget: function() {
+                const newX = (Math.random() - 0.5) * 12;
+                const newY = (Math.random() * 3) + 1.5;
+                const newZ = (Math.random() * -4) - 6;
+                this.el.setAttribute('position', { x: newX, y: newY, z: newZ });
+                targetSpawnTime = Date.now();
+            },
+
+            showWinScreen: function() {
+                document.getElementById('win-screen').style.display = 'flex';
+                const vrPanel = document.getElementById('vr-win-panel');
+                vrPanel.setAttribute('visible', 'true');
+                vrPanel.setAttribute('position', '0 2.5 -4'); 
+                
+                const proj = document.querySelector('#projectile');
+                if (proj.body) {
+                    proj.body.sleep();
+                    proj.body.position.set(0, -20, 0);
+                }
+                isProcessingHit = true; 
+            }
+        });
+
+        AFRAME.registerComponent('cursor-visuals', {
+            init: function() {
+                this.el.setAttribute('material', 'color', '#00ff00');
+            }
+        });
+
+        AFRAME.registerComponent('reload-handler', {
+            init: function() {
+                this.el.addEventListener('click', (e) => {
+                    this.softReset();
+                });
+            },
+            softReset: function() {
+                score = 0;
+                isProcessingHit = false;
+                const targetHandler = document.querySelector('#target').components['target-handler'];
+                targetHandler.updateScoreUI();
+                document.getElementById('win-screen').style.display = 'none';
+                const vrPanel = document.getElementById('vr-win-panel');
+                vrPanel.setAttribute('visible', 'false');
+                vrPanel.setAttribute('position', '0 -10 0'); 
+                
+                const proj = document.querySelector('#projectile');
+                if (proj.body) {
+                    proj.body.sleep();
+                    proj.body.position.set(0, -5, 0);
+                    proj.body.velocity.set(0, 0, 0);
+                    proj.body.angularVelocity.set(0, 0, 0);
+                }
+
+                const target = document.querySelector('#target');
+                const rings = target.querySelectorAll('.target-ring');
+                rings.forEach(ring => {
+                    const baseColor = ring.getAttribute('data-base-color');
+                    ring.setAttribute('material', 'color', baseColor);
+                });
+                targetHandler.relocateTarget();
+            }
+        });
+
+        function softResetGame() {
+            const reloadHandler = document.querySelector('#vr-reload-btn').components['reload-handler'];
+            if (reloadHandler) reloadHandler.softReset();
+        }
+    </script>
+</head>
+<body>
+
+    <div id="instructions">
+        🎯 0-2s: 4pts | 2-4s: 2pts | 4s+: 1pt<br>
+        Reach 40 points to win!
+    </div>
+
+    <div id="win-screen">
+        <h1>YOU WIN!</h1>
+        <button id="reload-btn" onclick="softResetGame()">Play Again</button>
+    </div>
+
+    <a-scene physics="debug: false; gravity: -9.8; iterations: 10; tolerance: 0.001">
+        
+        <a-assets>
+            <a-mixin id="cube" geometry="primitive: box; width: 0.3; height: 0.3; depth: 0.3" material="color: #FF2D55; metalness: 0.5"></a-mixin>
+            <a-mixin id="ring" geometry="primitive: cylinder; radius: 1; height: 0.1" rotation="90 0 0"></a-mixin>
+            
+            <!-- Tree Mixins -->
+            <a-mixin id="foliage" geometry="primitive: box; width: 1.5; height: 1.5; depth: 1.5" material="color: #2d5a27"></a-mixin>
+            <a-mixin id="trunk" geometry="primitive: box; width: 0.4; height: 2; depth: 0.4" material="color: #5d3a1a"></a-mixin>
+        </a-assets>
+
+        <a-sky color="#1a1a2e"></a-sky>
+        <a-plane static-body rotation="-90 0 0" width="100" height="100" color="#16213e"></a-plane>
+        <a-grid width="100" height="100" color="#0f3460"></a-grid>
+
+        <!-- Forest Perimeter -->
+        <a-entity id="forest">
+            <!-- LAYER 1 -->
+            <a-entity class="tree" position="-10 0 -5">
+                <a-entity mixin="trunk" position="0 1 0"></a-entity>
+                <a-entity mixin="foliage" position="0 2.5 0"></a-entity>
+                <a-entity mixin="foliage" position="0 3.6 0" scale="0.75 0.75 0.75"></a-entity>
+            </a-entity>
+            <a-entity class="tree" position="-12 0 -12">
+                <a-entity mixin="trunk" position="0 1 0"></a-entity>
+                <a-entity mixin="foliage" position="0 2.5 0"></a-entity>
+                <a-entity mixin="foliage" position="0 3.6 0" scale="0.75 0.75 0.75"></a-entity>
+            </a-entity>
+            <a-entity class="tree" position="-8 0 -18">
+                <a-entity mixin="trunk" position="0 1 0"></a-entity>
+                <a-entity mixin="foliage" position="0 2.5 0"></a-entity>
+                <a-entity mixin="foliage" position="0 3.6 0" scale="0.75 0.75 0.75"></a-entity>
+            </a-entity>
+
+            <a-entity class="tree" position="10 0 -5">
+                <a-entity mixin="trunk" position="0 1 0"></a-entity>
+                <a-entity mixin="foliage" position="0 2.5 0"></a-entity>
+                <a-entity mixin="foliage" position="0 3.6 0" scale="0.75 0.75 0.75"></a-entity>
+            </a-entity>
+            <a-entity class="tree" position="12 0 -12">
+                <a-entity mixin="trunk" position="0 1 0"></a-entity>
+                <a-entity mixin="foliage" position="0 2.5 0"></a-entity>
+                <a-entity mixin="foliage" position="0 3.6 0" scale="0.75 0.75 0.75"></a-entity>
+            </a-entity>
+            <a-entity class="tree" position="8 0 -18">
+                <a-entity mixin="trunk" position="0 1 0"></a-entity>
+                <a-entity mixin="foliage" position="0 2.5 0"></a-entity>
+                <a-entity mixin="foliage" position="0 3.6 0" scale="0.75 0.75 0.75"></a-entity>
+            </a-entity>
+            
+            <a-entity class="tree" position="0 0 -25">
+                <a-entity mixin="trunk" position="0 1 0"></a-entity>
+                <a-entity mixin="foliage" position="0 2.5 0"></a-entity>
+                <a-entity mixin="foliage" position="0 3.6 0" scale="0.75 0.75 0.75"></a-entity>
+            </a-entity>
+            <a-entity class="tree" position="-5 0 -22">
+                <a-entity mixin="trunk" position="0 1 0"></a-entity>
+                <a-entity mixin="foliage" position="0 2.5 0"></a-entity>
+                <a-entity mixin="foliage" position="0 3.6 0" scale="0.75 0.75 0.75"></a-entity>
+            </a-entity>
+            <a-entity class="tree" position="5 0 -22">
+                <a-entity mixin="trunk" position="0 1 0"></a-entity>
+                <a-entity mixin="foliage" position="0 2.5 0"></a-entity>
+                <a-entity mixin="foliage" position="0 3.6 0" scale="0.75 0.75 0.75"></a-entity>
+            </a-entity>
+
+            <!-- LAYER 2 -->
+            <a-entity class="tree" position="-11 0 -8.5">
+                <a-entity mixin="trunk" position="0 1 0"></a-entity>
+                <a-entity mixin="foliage" position="0 2.5 0"></a-entity>
+                <a-entity mixin="foliage" position="0 3.6 0" scale="0.75 0.75 0.75"></a-entity>
+            </a-entity>
+            <a-entity class="tree" position="-10 0 -15">
+                <a-entity mixin="trunk" position="0 1 0"></a-entity>
+                <a-entity mixin="foliage" position="0 2.5 0"></a-entity>
+                <a-entity mixin="foliage" position="0 3.6 0" scale="0.75 0.75 0.75"></a-entity>
+            </a-entity>
+            <a-entity class="tree" position="-6.5 0 -20">
+                <a-entity mixin="trunk" position="0 1 0"></a-entity>
+                <a-entity mixin="foliage" position="0 2.5 0"></a-entity>
+                <a-entity mixin="foliage" position="0 3.6 0" scale="0.75 0.75 0.75"></a-entity>
+            </a-entity>
+
+            <a-entity class="tree" position="11 0 -8.5">
+                <a-entity mixin="trunk" position="0 1 0"></a-entity>
+                <a-entity mixin="foliage" position="0 2.5 0"></a-entity>
+                <a-entity mixin="foliage" position="0 3.6 0" scale="0.75 0.75 0.75"></a-entity>
+            </a-entity>
+            <a-entity class="tree" position="10 0 -15">
+                <a-entity mixin="trunk" position="0 1 0"></a-entity>
+                <a-entity mixin="foliage" position="0 2.5 0"></a-entity>
+                <a-entity mixin="foliage" position="0 3.6 0" scale="0.75 0.75 0.75"></a-entity>
+            </a-entity>
+            <a-entity class="tree" position="6.5 0 -20">
+                <a-entity mixin="trunk" position="0 1 0"></a-entity>
+                <a-entity mixin="foliage" position="0 2.5 0"></a-entity>
+                <a-entity mixin="foliage" position="0 3.6 0" scale="0.75 0.75 0.75"></a-entity>
+            </a-entity>
+
+            <a-entity class="tree" position="-2.5 0 -23.5">
+                <a-entity mixin="trunk" position="0 1 0"></a-entity>
+                <a-entity mixin="foliage" position="0 2.5 0"></a-entity>
+                <a-entity mixin="foliage" position="0 3.6 0" scale="0.75 0.75 0.75"></a-entity>
+            </a-entity>
+            <a-entity class="tree" position="2.5 0 -23.5">
+                <a-entity mixin="trunk" position="0 1 0"></a-entity>
+                <a-entity mixin="foliage" position="0 2.5 0"></a-entity>
+                <a-entity mixin="foliage" position="0 3.6 0" scale="0.75 0.75 0.75"></a-entity>
+            </a-entity>
+            <a-entity class="tree" position="0 0 -28">
+                <a-entity mixin="trunk" position="0 1 0"></a-entity>
+                <a-entity mixin="foliage" position="0 2.5 0"></a-entity>
+                <a-entity mixin="foliage" position="0 3.6 0" scale="0.75 0.75 0.75"></a-entity>
+            </a-entity>
+        </a-entity>
+
+        <a-entity position="0 6 -12">
+            <a-text class="scoreText" 
+                    value="Score: 0 / 40" 
+                    color="#e94560" 
+                    width="15"
+                    align="center"
+                    font="exo2bold">
+            </a-text>
+        </a-entity>
+
+        <a-entity id="rig">
+            <a-entity id="camera" camera look-controls position="0 1.6 0" projectile-launcher>
+                <a-entity cursor="fuse: false"
+                          cursor-visuals
+                          position="0 0 -1.5"
+                          geometry="primitive: ring; radiusInner: 0.008; radiusOuter: 0.012"
+                          material="color: #00ff00; shader: flat"
+                          raycaster="objects: .raycastable">
+                </a-entity>
+            </a-entity>
+            <a-entity id="rightHand" laser-controls="hand: right" raycaster="objects: .raycastable" projectile-launcher></a-entity>
+            <a-entity id="leftHand" hand-controls="hand: left"></a-entity>
+        </a-entity>
+
+        <a-entity id="vr-win-panel" position="0 -10 0" visible="false">
+            <a-plane width="3" height="2" color="#000" opacity="0.9"></a-plane>
+            <a-text value="YOU WIN!" align="center" position="0 0.5 0.1" color="#FFD700" width="10"></a-text>
+            <a-entity id="vr-reload-btn" 
+                      class="raycastable"
+                      geometry="primitive: plane; width: 1.8; height: 0.5" 
+                      material="color: #e94560" 
+                      position="0 -0.4 0.1"
+                      reload-handler>
+                <a-text value="PLAY AGAIN" align="center" position="0 0 0.05" color="white" width="6"></a-text>
+            </a-entity>
+        </a-entity>
+
+        <a-entity id="projectile" mixin="cube" dynamic-body="mass: 1; friction: 0.05; restitution: 0.5" position="0 -5 0"></a-entity>
+
+        <a-entity id="target" class="raycastable" static-body target-handler position="0 2 -8" scale="1.2 1.2 1.2">
+            <!-- Outermost: Custom Pink/Red -->
+            <a-entity class="target-ring raycastable" mixin="ring" geometry="radius: 1.2" material="color: #e94560" data-base-color="#e94560"></a-entity>
+            <!-- Second: White -->
+            <a-entity class="target-ring raycastable" mixin="ring" geometry="radius: 0.9; height: 0.11" material="color: #ffffff" data-base-color="#ffffff"></a-entity>
+            <!-- Third: Custom Pink/Red -->
+            <a-entity class="target-ring raycastable" mixin="ring" geometry="radius: 0.6; height: 0.12" material="color: #e94560" data-base-color="#e94560"></a-entity>
+            <!-- Center: Blue -->
+            <a-entity class="target-ring raycastable" mixin="ring" geometry="radius: 0.2; height: 0.13" material="color: #0f3460" data-base-color="#0f3460"></a-entity>
+            <a-cylinder class="raycastable" geometry="radius: 1.25; height: 0.2" rotation="90 0 0" material="visible: false" static-body></a-cylinder>
+        </a-entity>
+
+        <a-entity light="type: ambient; color: #666"></a-entity>
+        <a-entity light="type: point; intensity: 0.8; distance: 50" position="0 10 0"></a-entity>
+    </a-scene>
+
+</body>
+</html>
